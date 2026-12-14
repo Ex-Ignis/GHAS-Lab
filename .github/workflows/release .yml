@@ -11,7 +11,7 @@ env:
   IMAGE: ghcr.io/ex-ignis/ghas-lab
 
 jobs:
-  # compila y testea, construye y sube la imagen a GHCR, y firma la provenance del digest
+  # JOB 1: compila y testea, construye y sube la imagen a GHCR, y firma la provenance del digest
   imagen:
     runs-on: ubuntu-latest
     permissions:
@@ -49,7 +49,7 @@ jobs:
           push-to-registry: true
           create-storage-record: false            # los storage records solo aplican a repos de organización
 
-  # gate sobre la imagen exacta que se ha subido
+  # JOB 2: gate sobre la imagen exacta que se ha subido
   escaneo-imagen:
     runs-on: ubuntu-latest
     needs: imagen
@@ -66,3 +66,58 @@ jobs:
           exit-code: '1'
           ignore-unfixed: true
           severity: CRITICAL
+
+  # JOB 3: arranca la imagen ya escaneada y comprueba que la aplicación responde
+  staging:
+    runs-on: ubuntu-latest
+
+    needs: [imagen, escaneo-imagen] # Depende de los dos jobs anteriores
+    environment: staging      # asocia este job al environment staging
+    permissions:
+      packages: read          # para descargar la imagen privada de GHCR
+    env:
+      DIGEST: ${{ needs.imagen.outputs.digest }}   # el sha256:... de la imagen escaneada
+    steps:
+      # Docker tiene que identificarse en GHCR para descargar una imagen privada
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Arranca el contenedor:
+      - name: Arrancar la imagen
+        run: docker run -d --name app -p 8080:8080 "$IMAGE@$DIGEST" #  -d en segundo plano, para que el job pueda seguir
+
+      # Smoke test: la comprobación mínima de que la aplicación arranca y responde
+      - name: Smoke test
+        run: curl --fail --retry 10 --retry-connrefused --retry-delay 3 "http://localhost:8080/api/legacy/token?user=smoke"  #  --fail si la respuesta es un error (4xx o 5xx), el step falla
+
+      # Solo se ejecuta si algo ha fallado: enseña el log del contenedor para ver el motivo
+      - name: Logs del contenedor
+        if: failure()
+        run: docker logs app
+
+  # JOB 4: PRODUCCIÓN (simulada) espera tu aprobación y "despliega" la misma imagen
+  produccion:
+    runs-on: ubuntu-latest
+    needs: [imagen, staging]  # solo si staging ha ido bien; imagen, otra vez para leer el digest
+    environment: production   # tiene Required reviewers: el job se para hasta que apruebes
+    permissions:
+      packages: read
+    env:
+      DIGEST: ${{ needs.imagen.outputs.digest }}
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Descarga exactamente la misma imagen que ha pasado el escaneo y staging
+      - name: Descargar la imagen
+        run: docker pull "$IMAGE@$DIGEST"
+
+      # No hay servidor real: solo deja escrito qué se desplegaría
+      - name: Despliegue simulado
+        run: echo "Se desplegaría en producción $IMAGE@$DIGEST"
