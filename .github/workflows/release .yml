@@ -91,7 +91,7 @@ jobs:
 
       # Smoke test: la comprobación mínima de que la aplicación arranca y responde
       - name: Smoke test
-        run: curl --fail --retry 10 --retry-connrefused --retry-delay 3 "http://localhost:8080/api/legacy/token?user=smoke"  #  --fail si la respuesta es un error (4xx o 5xx), el step falla
+        run: curl --fail --retry 10 --retry-all-errors --retry-delay 3 "http://localhost:8080/api/legacy/token?user=smoke"  #  --fail si la respuesta es un error (4xx o 5xx), el step falla; --retry-all-errors reintenta también si Docker corta la conexión mientras la app arranca
 
       # Solo se ejecuta si algo ha fallado: enseña el log del contenedor para ver el motivo
       - name: Logs del contenedor
